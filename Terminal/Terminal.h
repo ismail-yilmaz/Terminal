@@ -250,7 +250,7 @@ public:
 
     TerminalCtrl&   InlineImages(bool b = true)                     { sixelimages = jexerimages = iterm2images = kittyimages = b; return *this; }
     TerminalCtrl&   NoInlineImages()                                { return InlineImages(false);  }
-    bool            HasInlineImages() const                         { return sixelimages || jexerimages || iterm2images; }
+    bool            HasInlineImages() const                         { return sixelimages || jexerimages || iterm2images || kittyimages; }
 
     TerminalCtrl&   SixelGraphics(bool b = true)                    { sixelimages = b; return *this; }
     TerminalCtrl&   NoSixelGraphics()                               { return SixelGraphics(false); }

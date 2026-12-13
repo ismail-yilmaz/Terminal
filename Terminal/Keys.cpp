@@ -122,6 +122,11 @@ void TerminalCtrl::ProcessSelectorKey(dword key, int count)
 	if(key & K_KEYUP)
 		return;
 
+#ifdef PLATFORM_COCOA
+	if(key & K_OPTION)
+		key = (key & ~K_OPTION) | K_CTRL;
+#endif
+
 	Size psz = GetPageSize();
 	int cy = GetPage().GetLineCount() - 1;
 
@@ -226,17 +231,17 @@ void TerminalCtrl::ProcessSelectorKey(dword key, int count)
 	}
 	else
 	if(seltype == SEL_LINE) {
+		// Skip empty lines in the direction of travel.
 		while(!GetLineSelection(cursor, anchor, selpos)) {
+			int y = cursor.y;
 			if(k == K_UP)
-				cursor.y = max(cursor.y - 1, 0);
+				y = max(cursor.y - 1, 0);
 			else
 			if(k == K_DOWN)
-				cursor.y = min(cursor.y + 1, cy);
-			else
+				y = min(cursor.y + 1, cy);
+			if(y == cursor.y)
 				break;
-
-			if(cursor.y == 0 || cursor.y == cy)
-				break;
+			cursor.y = y;
 		}
 
 		if(k == K_UP)
@@ -278,15 +283,16 @@ bool TerminalCtrl::ProcessKey(dword key, bool ctrlkey, bool altkey, int count)
 			key = ch & 0x1F;
 	}
 
-	// Meta / Alt handling
+	// Meta / Alt handling. ESC prefixing and the 8th-bit mode are exclusive: ESC wins.
 	if(key < 0x80 && altkey && metakeyflags != MKEY_NONE) {
-		if(metakeyflags & MKEY_SHIFT)
-			key |= 0x80;
-
-		if((metakeyflags & MKEY_ESCAPE) || modes[XTALTESCM])
+		if((metakeyflags & MKEY_ESCAPE) || modes[XTALTESCM]) {
 			PutESC(key, count);
-		else
+		}
+		else {
+			if(metakeyflags & MKEY_SHIFT)
+				key |= 0x80;
 			Put(key, count);
+		}
 	}
 	else {
 		Put(key, count);
@@ -357,7 +363,7 @@ bool TerminalCtrl::ProcessPCStyleFunctionKey(const FunctionKey& k, dword modkeys
 
 	if(modifiers) {
 		if(k.type == FunctionKey::Cursor || (k.type == FunctionKey::NumPad && modes[DECKPAM])) {
-			PutCSI(~Format("1;%d`%s", modifiers, k.code));
+			PutCSI(Format("1;%d`%s", modifiers, k.code));
 			return true;
 		}
 		else
@@ -378,7 +384,7 @@ bool TerminalCtrl::ProcessPCStyleFunctionKey(const FunctionKey& k, dword modkeys
 	}
 	else
 	if(k.type == FunctionKey::EditPad && k.altcode) {
-		if(modes[DECKPAM])
+		if(modes[DECCKM]) // Home/End follow the cursor key mode, not the keypad mode.
 			PutSS3(k.altcode, count);
 		else
 			PutCSI(k.altcode, count); // CSI H and CSI F
@@ -477,6 +483,11 @@ bool TerminalCtrl::UDKey(dword key, int count)
 	if(!HasUDK())
 		return false;
 
+#ifdef PLATFORM_COCOA
+	if(key & K_OPTION)
+		key = (key & ~K_OPTION) | K_CTRL;
+#endif
+
 	// DEC user-defined keys (DECUDK) support
 
 	const static Tuple<dword, dword> sUDKMap[] = {
@@ -572,14 +583,15 @@ bool TerminalCtrl::Key(dword key, int count)
 		return true;
 	}
 
-	bool ctrlkey  = key & K_CTRL;
-	bool altkey   = key & K_ALT;
-	bool shiftkey = key & K_SHIFT;
+	bool  ctrlkey  = key & K_CTRL;
+	bool  altkey   = key & K_ALT;
+	bool  shiftkey = key & K_SHIFT;
+	dword base     = 0;
 
 	// Accepts already-resolved ASCII control chars (Cocoa/macOS)
-	auto IsRawCtrlChar = [](dword key) {
+	auto IsRawCtrlChar = [](dword k) {
 		#ifdef PLATFORM_COCOA
-		return key >= 0x01 && key <= 0x1F && findarg(key, '\b', '\t', '\r', '\n', 0x1B) < 0;
+		return k <= 0x1F;
 		#else
 		return false;
 		#endif
@@ -610,25 +622,40 @@ bool TerminalCtrl::Key(dword key, int count)
 	if(findarg(key & ~(K_CTRL|K_ALT|K_SHIFT|K_OPTION),
 			K_CTRL_KEY, K_ALT_KEY, K_SHIFT_KEY, K_OPTION_KEY) >= 0)
 		return false;
-	key &= ~K_OPTION;
+
+	if(key & K_CTRL) // Unhandled Command key on macOS; let OS/parent handle it.
+		return false;
+
+	if(key & K_OPTION) { // Map physical Control key (K_OPTION in U++ Cocoa) to K_CTRL.
+		key = (key & ~K_OPTION) | K_CTRL;
+		ctrlkey = true;
+	}
 #else
 	if(findarg(key & ~(K_CTRL|K_ALT|K_SHIFT),
 			K_CTRL_KEY, K_ALT_KEY, K_SHIFT_KEY) >= 0)
 		return false;
 #endif
 
+	base = key & ~(K_CTRL|K_ALT|K_SHIFT);
 
 	// Accept AltGr-generated printable chars on Windows.
 	if(key == K_RETURN) {
 		PutEol();
 	}
 	else
-	if((key >= ' ' && key < K_CHAR_LIM) || IsRawCtrlChar(key)) {
-		if(!ProcessKey(key, ctrlkey && !altgr, altkey && !altgr, count))
+	if((base >= ' ' && base < K_CHAR_LIM) || IsRawCtrlChar(base)) {
+		if(ctrlkey && !altgr && base == ' ')
+			base = '@';
+		if(!ProcessKey(base, ctrlkey && !altgr, altkey && !altgr, count))
 			return false;
 	}
 	else {
-		switch(key & ~K_SHIFT) {
+		// Backspace and Escape are valid with Ctrl/Alt too (e.g. Alt+Backspace = ESC DEL).
+		dword sel = key & ~K_SHIFT;
+		if(base == K_BACKSPACE || base == K_ESCAPE)
+			sel = base;
+
+		switch(sel) {
 		case K_BACKSPACE:
 			key = modes[DECBKM] ? 0x08 : 0x7F;
 			break;
@@ -658,6 +685,11 @@ bool TerminalCtrl::Key(dword key, int count)
 			break;
 
 		case K_MULTIPLY:
+			// In application keypad mode, the numpad '*' is SS3 j.
+			if(modes[DECKPAM] && VTKey(key, count)) {
+				SyncSb(true);
+				goto End;
+			}
 			key = '*';
 			break;
 
@@ -724,13 +756,11 @@ bool TerminalCtrl::Key(dword key, int count)
 				goto End;
 			}
 
-			dword base = key & ~(K_CTRL|K_ALT|K_SHIFT);
-
 			// Alt/meta printable fallback for symbolic key enums
 			// Needed because U++ may report Alt+letter as K_ALT|K_A instead of ASCII.
 			if(altkey && !altgr) {
 				if(base >= K_A && base <= K_Z) {
-					key = 'a' + (base - K_A);
+					key = (shiftkey ? 'A' : 'a') + (base - K_A);
 					break;
 				}
 			}
@@ -738,11 +768,14 @@ bool TerminalCtrl::Key(dword key, int count)
 				if(base >= K_A && base <= K_Z)
 					key = 'a' + (base - K_A);
 				else
-				if(base == K_2)
+				if(base == K_2 || base == K_SPACE)
 					key = '@';
 				else
-				if(base >= K_3 && base <= K_8)
+				if(base >= K_3 && base <= K_7) // ESC, FS, GS, RS, US
 					key = '[' + (base - K_3);
+				else
+				if(base == K_8)                // DEL, like xterm
+					key = 0x7F;
 				else
 					return false;
 			}
