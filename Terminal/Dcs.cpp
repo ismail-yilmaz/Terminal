@@ -30,8 +30,13 @@ void TerminalCtrl::SetUserDefinedKeys(const AnsiParser::Sequence& seq)
 	String key, val;
 	for(const String& pair : vudk)
 		if(SplitTo(pair, '/', key, val)) {
-			dword k = StrInt(key);
-			if(findarg(modifiers, 3, 4) >= 0 && (!pcstylefunctionkeys || k > 34))
+			int n = StrInt(key);
+			if(IsNull(n) || n < 11 || n > 36)
+				continue;
+			dword k = n;
+			// Alt is allowed in PC mode only, and only for F1..F12 (codes < 25),
+			// since Ctrl+Alt+Fn is the xterm modifier-7 key.
+			if(findarg(modifiers, 3, 4) >= 0 && (!pcstylefunctionkeys || k > 24))
 				continue;
 			k |= decode(modifiers,
 					0, K_SHIFT,
@@ -45,7 +50,6 @@ void TerminalCtrl::SetUserDefinedKeys(const AnsiParser::Sequence& seq)
 	if(lock)
 		LockUDK();
 }
-
 bool TerminalCtrl::GetUDKString(dword key, String& val)
 {
 	if(!IsLevel2() || udk.IsEmpty())
@@ -96,7 +100,7 @@ void TerminalCtrl::ReportControlFunctionSettings(const AnsiParser::Sequence& seq
 	}
 	else
 	if(seq.payload.IsEqual("t")) {					// DECSLPP
-		reply = Format("%d`$r%d`t", 1, page->GetSize().cy);
+		reply = Format("%d`$r%d", 1, page->GetSize().cy);
 	}
 	else
 	if(seq.payload.IsEqual("$|")) {					// DECSCPP

@@ -161,10 +161,23 @@ String TerminalCtrl::GetGraphicsRenditionOpcodes(const VTCell& attrs)
 
 	if(attrs.IsBold())
 		v.Add("1");
+	if(attrs.IsFaint())
+		v.Add("2");
 	if(attrs.IsItalic())
 		v.Add("3");
-	if(attrs.IsUnderlined())
-		v.Add("4");
+	if(attrs.IsUnderlined()) {
+		switch(attrs.GetUnderlineStyle()) {
+		case VTCell::UNDERLINE_DOUBLE:
+			v.Add("4:2");
+			break;
+		case VTCell::UNDERLINE_CURLY:
+			v.Add("4:3");
+			break;
+		default:
+			v.Add("4");
+			break;
+		}
+	}
 	if(attrs.IsBlinking())
 		v.Add("5");
 	if(attrs.IsInverted())
@@ -176,20 +189,30 @@ String TerminalCtrl::GetGraphicsRenditionOpcodes(const VTCell& attrs)
 	if(attrs.IsOverlined())
 		v.Add("53");
 
-	if(attrs.ink.GetSpecial() == -1)    // Direct color (24 bit)
-		v.Add(Format("38:2::%ld:%ld:%ld",
-				attrs.ink.GetR(),
-				attrs.ink.GetG(),
-				attrs.ink.GetB()));
+	// base:   first code for colors 0..7,
+	// hibase: first code for colors 8..15,
+	// ext:    38 (ink) or 48 (paper).
+	auto AddColor = [&](const Color& c, int base, int hibase, int ext)
+	{
+		if(IsNull(c))   // Default color.
+			return;
+		if(int i = c.GetSpecial(); i >= 0) {    // Palette index.
+			if(i < 8)
+				v.Add(AsString(base + i));
+			else
+			if(i < 16)
+				v.Add(AsString(hibase + i - 8));
+			else
+				v.Add(Format("%d:5:%d", ext, min(i, 255)));
+		}
+		else            // Direct color (24 bit).
+			v.Add(Format("%d:2::%d:%d:%d", ext, c.GetR(), c.GetG(), c.GetB()));
+	};
 
-	if(attrs.paper.GetSpecial() == -1)  // Direct color (24 bit)
-		v.Add(Format("48:2::%ld:%ld:%ld",
-				attrs.paper.GetR(),
-				attrs.paper.GetG(),
-				attrs.paper.GetB()));
+	AddColor(attrs.ink,   30, 90,  38);
+	AddColor(attrs.paper, 40, 100, 48);
 
 	return Join(v, ";", true);
-
 }
 
 void TerminalCtrl::ParseExtendedUnderlines(VTCell& attrs, const Vector<String>& opcodes, int& index)
@@ -199,8 +222,11 @@ void TerminalCtrl::ParseExtendedUnderlines(VTCell& attrs, const Vector<String>& 
 		attrs.Underline();
 		return;
 	}
-	
+
 	switch(ReadInt(~opcodes[index] + i + 1, 0)) {
+	case 0:
+		attrs.Underline(false);	// "4:0" means no underline.
+		break;
 	case 2:
 		attrs.SetUnderlineStyle(VTCell::UNDERLINE_DOUBLE);
 		break;
