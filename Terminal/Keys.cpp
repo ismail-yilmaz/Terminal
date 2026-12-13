@@ -7,6 +7,58 @@ namespace Upp {
 
 using namespace TerminalCtrlKeys;
 
+namespace {
+
+static dword sTerminalKey(dword key, bool command = false)
+{
+#ifdef PLATFORM_COCOA
+	dword k = key & ~(K_CTRL|K_ALT|K_OPTION);
+	if(key & K_ALT)
+		k |= K_CTRL;
+	if(key & K_OPTION)
+		k |= K_ALT;
+	if(command && (key & K_CTRL))
+		k |= K_CTRL;
+	return k;
+#else
+	(void) command;
+	return key;
+#endif
+}
+
+static bool sIsCommandKey(dword key)
+{
+#ifdef PLATFORM_COCOA
+	return key & K_CTRL;
+#else
+	(void) key;
+	return false;
+#endif
+}
+
+static int sKeyToDigit(dword base)
+{
+	int i = findarg(base, K_0, K_1, K_2, K_3, K_4, K_5, K_6, K_7, K_8, K_9);
+	return i >= 0 ? '0' + i : 0;
+}
+
+static int sKeyToLetter(dword base)
+{
+	int i = findarg(base,
+			K_A, K_B, K_C, K_D, K_E, K_F, K_G, K_H, K_I, K_J, K_K, K_L, K_M,
+			K_N, K_O, K_P, K_Q, K_R, K_S, K_T, K_U, K_V, K_W, K_X, K_Y, K_Z);
+	return i >= 0 ? 'a' + i : 0;
+}
+
+static int sKeyToCtrlDigit(dword base)
+{
+	return decode(base,
+			K_2, 0x40, K_3, 0x5B, K_4, 0x5C, K_5, 0x5D,
+			K_6, 0x5E, K_7, 0x5F, K_8, 0x7F, -1);
+}
+
+}
+
 Point TerminalCtrl::SnapWordCursor(Point cursor, Size psz, dword dir, Point& anchor, Point& selpos)
 {
 	Point p = cursor;
@@ -116,16 +168,13 @@ Point TerminalCtrl::SnapCursor(Point p, Size psz, dword k, Point& anchor, Point&
 	}
 	return p;
 }
-
 void TerminalCtrl::ProcessSelectorKey(dword key, int count)
 {
 	if(key & K_KEYUP)
 		return;
 
-#ifdef PLATFORM_COCOA
-	if(key & K_OPTION)
-		key = (key & ~K_OPTION) | K_CTRL;
-#endif
+	// Accelerators of the selector mode are written in terms of the PC modifiers.
+	key = sTerminalKey(key, true);
 
 	Size psz = GetPageSize();
 	int cy = GetPage().GetLineCount() - 1;
@@ -483,12 +532,8 @@ bool TerminalCtrl::UDKey(dword key, int count)
 	if(!HasUDK())
 		return false;
 
-#ifdef PLATFORM_COCOA
-	if(key & K_OPTION)
-		key = (key & ~K_OPTION) | K_CTRL;
-#endif
-
 	// DEC user-defined keys (DECUDK) support
+	// Note: 'key' is expected in terminal terms (see sTerminalKey()).
 
 	const static Tuple<dword, dword> sUDKMap[] = {
 		{ K_F1,      11 },  { K_F2,      12 },
@@ -583,31 +628,37 @@ bool TerminalCtrl::Key(dword key, int count)
 		return true;
 	}
 
-	bool  ctrlkey  = key & K_CTRL;
-	bool  altkey   = key & K_ALT;
-	bool  shiftkey = key & K_SHIFT;
-	dword base     = 0;
+#ifdef PLATFORM_COCOA
+	if(key < K_CHAR_LIM && IsOptionTreatedAsMeta() && GetOption() && !GetAlt() && !GetCtrl())
+		return true;
+#endif
+
+	bool  ctrlkey    = false;
+	bool  altkey     = false;
+	bool  shiftkey   = false;
+	bool  altgr      = false;
+	bool  optiontext = false;
+	dword base       = 0;
 
 	// Accepts already-resolved ASCII control chars (Cocoa/macOS)
+	// Tab (9) is a key of its own: Shift+Tab is CSI Z.
 	auto IsRawCtrlChar = [](dword k) {
 		#ifdef PLATFORM_COCOA
-		return k <= 0x1F;
+		return k <= 0x1F && k != K_TAB;
 		#else
+		(void) k;
 		return false;
 		#endif
 	};
 
-#ifdef PLATFORM_WIN32
-	// Windows reports AltGr as Ctrl+Alt.
-	bool altgr = ctrlkey && altkey;
-#else
-	bool altgr = false;
-#endif
-
 	if(key & K_KEYUP)
 		return false;
 
-	if(UDKey(key, count)) {
+	// 'key' is the key as U++ delivers it (accelerators and menus expect that),
+	// 'tkey' is the same key in terminal terms (see sTerminalKey()).
+	const dword tkey = sTerminalKey(key);
+
+	if(!sIsCommandKey(key) && UDKey(tkey, count)) {
 		SyncSb(true);
 		goto End;
 	}
@@ -622,21 +673,35 @@ bool TerminalCtrl::Key(dword key, int count)
 	if(findarg(key & ~(K_CTRL|K_ALT|K_SHIFT|K_OPTION),
 			K_CTRL_KEY, K_ALT_KEY, K_SHIFT_KEY, K_OPTION_KEY) >= 0)
 		return false;
-
-	if(key & K_CTRL) // Unhandled Command key on macOS; let OS/parent handle it.
+	if(sIsCommandKey(key)) // Command belongs to the application; let OS/parent handle it.
 		return false;
-
-	if(key & K_OPTION) { // Map physical Control key (K_OPTION in U++ Cocoa) to K_CTRL.
-		key = (key & ~K_OPTION) | K_CTRL;
-		ctrlkey = true;
-	}
+	optiontext = (key & K_OPTION) && !(key & K_ALT) && !IsOptionTreatedAsMeta();
 #else
 	if(findarg(key & ~(K_CTRL|K_ALT|K_SHIFT),
 			K_CTRL_KEY, K_ALT_KEY, K_SHIFT_KEY) >= 0)
 		return false;
 #endif
 
+	key      = tkey;
+	ctrlkey  = key & K_CTRL;
+	altkey   = key & K_ALT;
+	shiftkey = key & K_SHIFT;
+
+#ifdef PLATFORM_WIN32
+	// Windows reports AltGr as Ctrl+Alt.
+	altgr = ctrlkey && altkey;
+#endif
+
 	base = key & ~(K_CTRL|K_ALT|K_SHIFT);
+
+	if(optiontext) {
+		if(VTKey(key, count)) {
+			SyncSb(true);
+			goto End;
+		}
+		if(base != K_BACKSPACE && base != K_ESCAPE)
+			return false;
+	}
 
 	// Accept AltGr-generated printable chars on Windows.
 	if(key == K_RETURN) {
@@ -759,23 +824,31 @@ bool TerminalCtrl::Key(dword key, int count)
 			// Alt/meta printable fallback for symbolic key enums
 			// Needed because U++ may report Alt+letter as K_ALT|K_A instead of ASCII.
 			if(altkey && !altgr) {
-				if(base >= K_A && base <= K_Z) {
-					key = (shiftkey ? 'A' : 'a') + (base - K_A);
+				if(int c = sKeyToLetter(base)) {
+					key = shiftkey ? ToUpper(c) : c;
+					break;
+				}
+				if(!shiftkey) { // Shifted digits are layout dependent.
+					if(int d = sKeyToDigit(base)) {
+						key = d;
+						break;
+					}
+				}
+				if(base == K_SPACE) {
+					key = ' ';
 					break;
 				}
 			}
 			if(ctrlkey && !altgr) {
-				if(base >= K_A && base <= K_Z)
-					key = 'a' + (base - K_A);
+				int c = sKeyToLetter(base);
+				if(c)
+					key = c;
 				else
-				if(base == K_2 || base == K_SPACE)
+				if(base == K_SPACE)
 					key = '@';
 				else
-				if(base >= K_3 && base <= K_7) // ESC, FS, GS, RS, US
-					key = '[' + (base - K_3);
-				else
-				if(base == K_8)                // DEL, like xterm
-					key = 0x7F;
+				if((c = sKeyToCtrlDigit(base)) >= 0)
+					key = c;
 				else
 					return false;
 			}

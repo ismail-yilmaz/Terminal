@@ -55,6 +55,7 @@ TerminalCtrl::TerminalCtrl()
 , ambiguouschartowide(false)
 , semanticinformation(false)
 , allowscreenchecksum(false)
+, optionasmeta(false)
 , page(&dpage)
 , streamfill(false)
 {

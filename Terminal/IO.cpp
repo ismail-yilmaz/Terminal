@@ -477,6 +477,7 @@ void TerminalCtrl::Serialize(Stream& s)
 		s % userdefinedkeyslocked;
 		s % pcstylefunctionkeys;
 		s % metakeyflags;
+		s % optionasmeta;
 		s % windowactions;
 		s % windowreports;
 		s % sixelimages;
@@ -536,6 +537,7 @@ void TerminalCtrl::Jsonize(JsonIO& jio)
 		("ReverseWrap",         reversewrap)
 		("KeyNavigation",       keynavigation)
 		("MetaKeyFlags",        metakeyflags)
+		("TreatOptionAsMeta",   optionasmeta)
 		("PCStyleFunctionKeys", pcstylefunctionkeys)
 		("TreatAmbiguousCharsAsWideChars",  ambiguouschartowide)
 		("UDK",                 userdefinedkeys)

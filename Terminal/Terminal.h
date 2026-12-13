@@ -415,6 +415,9 @@ public:
     TerminalCtrl&   MetaShiftsKeys(bool b = true)                   { if(b) metakeyflags |= MKEY_SHIFT;  else metakeyflags &= ~MKEY_SHIFT;  return *this; }
     TerminalCtrl&   MetaKeyDoesNothing()                            { modes.Set(XTALTESCM, false); metakeyflags = MKEY_NONE; return *this; }
 
+    TerminalCtrl&   TreatOptionAsMeta(bool b = true)                { optionasmeta = b; return *this; }
+    bool            IsOptionTreatedAsMeta() const                   { return optionasmeta && (metakeyflags != MKEY_NONE || modes[XTALTESCM]); }
+
     void            LeftDown(Point pt, dword keyflags) override;
     void            LeftUp(Point pt, dword keyflags) override;
     void            LeftDrag(Point pt, dword keyflags) override;
@@ -735,7 +738,7 @@ private:
     bool        ambiguouschartowide;
     bool        semanticinformation;
     bool        allowscreenchecksum;
-
+    bool        optionasmeta;
 // Down below is the emulator stuff, formerley known as "Console"...
 
 private:
